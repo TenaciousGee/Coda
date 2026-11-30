@@ -8,7 +8,13 @@ The name comes from the Latin *cauda*, "tail": in music a coda is the concluding
 
 ![Rip](docs/rip.png)
 
-![Light mode with the Ocean scheme](docs/convert-light.png)
+![Convert](docs/convert.png)
+
+![Tag](docs/tag.png)
+
+![Presets](docs/presets.png)
+
+![Settings](docs/settings.png)
 
 ## What it does
 
