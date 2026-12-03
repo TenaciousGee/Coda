@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Discogs as a third metadata source.
 //!
 //! Discogs has no disc-ID lookup, so we search (by the barcode the CD carries, or

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Glue between the Slint UI and the engines. All mutable app state lives in a
 //! thread-local on the UI thread; worker threads post results back with
 //! `upgrade_in_event_loop`.
@@ -55,6 +58,9 @@ struct State {
     notes: Vec<String>,
     tag_groups: Vec<crate::tagger::Group>,
     tag_sel: usize,
+    vf_albums: Vec<crate::verify::VAlbum>,
+    vf_sel: usize,
+    vf_cancel: Option<Arc<AtomicBool>>,
     /// Desktop light/dark preference from the XDG settings portal (None = unknown).
     system_dark: Option<bool>,
     logo_px: u32,
@@ -144,11 +150,15 @@ pub fn run(initial: Vec<PathBuf>, page: i32) -> i32 {
     wire_presets(&ui);
     wire_settings(&ui);
     wire_tagger(&ui);
+    wire_verify(&ui);
+    ui.set_app_version(ss(env!("CARGO_PKG_VERSION")));
     init_dnd(&ui);
 
     if !initial.is_empty() {
         if page == 4 {
             tag_add_paths(&ui, initial);
+        } else if page == 5 {
+            verify_add_paths(&ui, initial);
         } else {
             add_paths(&ui, initial);
         }
@@ -793,6 +803,10 @@ fn on_drop(ui: &AppWindow, paths: Vec<PathBuf>) {
     }
     if ui.get_page() == 4 {
         tag_add_paths(ui, paths);
+        return;
+    }
+    if ui.get_page() == 5 {
+        verify_add_paths(ui, paths);
         return;
     }
     if ui.get_converting() {
@@ -2285,6 +2299,219 @@ fn save_groups(ui: &AppWindow, todo: Vec<(usize, Group)>) {
             } else {
                 toast(&ui, format!("Saved {written} files; {} failed: {}", errors.len(), errors[0]));
             }
+        });
+    });
+}
+
+// =================================================================== verify
+
+use crate::verify::{self, VAlbum};
+
+fn refresh_verify_list(ui: &AppWindow) {
+    let rows: Vec<TagGroupRow> = with(|s| {
+        s.vf_albums
+            .iter()
+            .map(|a| TagGroupRow {
+                title: ss(a.title()),
+                subtitle: ss(format!(
+                    "{} · {} file{}",
+                    if a.artist().is_empty() { "Unknown artist".into() } else { a.artist() },
+                    a.files.len(),
+                    if a.files.len() == 1 { "" } else { "s" }
+                )),
+                status: ss(a.status.label()),
+                state: a.status.state(),
+            })
+            .collect()
+    });
+    ui.set_vf_albums(ModelRc::new(VecModel::from(rows)));
+    ui.set_vf_sel(with(|s| s.vf_sel) as i32);
+}
+
+fn show_verify(ui: &AppWindow) {
+    refresh_verify_list(ui);
+    let Some(a) = with(|s| s.vf_albums.get(s.vf_sel).cloned()) else {
+        ui.set_vf_rows(ModelRc::new(VecModel::<VerifyRow>::default()));
+        return;
+    };
+    ui.set_vf_title(ss(a.title()));
+    ui.set_vf_artist(ss(a.artist()));
+    ui.set_vf_status(ss(a.status.label()));
+    ui.set_vf_state(a.status.state());
+    ui.set_vf_summary(ss(&a.summary));
+    ui.set_vf_arid(ss(&a.ar_id));
+    let rows: Vec<VerifyRow> = a
+        .files
+        .iter()
+        .zip(&a.results)
+        .map(|(f, r)| {
+            let m = &f.meta;
+            VerifyRow {
+                num: ss(match r.disc_track {
+                    Some(t) => format!("{:02}", t + 1),
+                    None if m.track > 0 => format!("{:02}", m.track),
+                    None => String::new(),
+                }),
+                name: ss(if m.title.is_empty() { file_name(&f.path) } else { m.title.clone() }),
+                sub: ss(match (&r.integrity, r.crc) {
+                    (verify::Integrity::Failed(e), _) => format!("{} · {e}", file_name(&f.path)),
+                    (_, Some(c)) => format!("{} · AR v1 {:08X} · v2 {:08X}", file_name(&f.path), c.v1, c.v2),
+                    _ => file_name(&f.path),
+                }),
+                integrity: ss(r.integrity.short()),
+                istate: r.integrity.state(),
+                ar: ss(r.ar_label()),
+                astate: r.ar_state(),
+            }
+        })
+        .collect();
+    ui.set_vf_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+fn verify_add_paths(ui: &AppWindow, paths: Vec<PathBuf>) {
+    if ui.get_vf_busy() {
+        toast(ui, "Verification is running: add more when it has finished");
+        return;
+    }
+    let (ff, recursive) = (with(|s| s.cfg.settings.ffmpeg.clone()), ui.get_recursive());
+    ui.set_page(5);
+    ui.set_vf_progress_text(ss("Reading files…"));
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let albums = verify::load(&paths, recursive, &ff);
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            let known: Vec<PathBuf> = with(|s| s.vf_albums.iter().flat_map(|a| a.files.iter().map(|f| f.path.clone())).collect());
+            let fresh: Vec<VAlbum> = albums.into_iter().filter(|a| a.files.iter().any(|f| !known.contains(&f.path))).collect();
+            ui.set_vf_progress_text(ss(""));
+            if fresh.is_empty() {
+                return toast(&ui, "No new audio files in that selection");
+            }
+            let n = fresh.len();
+            with(|s| {
+                s.vf_sel = s.vf_albums.len();
+                s.vf_albums.extend(fresh);
+            });
+            show_verify(&ui);
+            toast(&ui, format!("Added {n} disc{}: press Verify all", if n == 1 { "" } else { "s" }));
+        });
+    });
+}
+
+fn wire_verify(ui: &AppWindow) {
+    let pick = |ui: &AppWindow, folders: bool| {
+        let w = ui.as_weak();
+        std::thread::spawn(move || {
+            let picked = if folders {
+                rfd::FileDialog::new().set_title("Add ripped albums").pick_folders()
+            } else {
+                rfd::FileDialog::new().set_title("Add audio files").add_filter("Audio", formats::INPUT_EXTENSIONS).pick_files()
+            };
+            if let Some(p) = picked {
+                let _ = w.upgrade_in_event_loop(move |ui| verify_add_paths(&ui, p));
+            }
+        });
+    };
+    let w = ui.as_weak();
+    ui.on_verify_add_files(move || pick(&w.unwrap(), false));
+    let w = ui.as_weak();
+    ui.on_verify_add_folder(move || pick(&w.unwrap(), true));
+    let w = ui.as_weak();
+    ui.on_verify_clear(move || {
+        with(|s| {
+            s.vf_albums.clear();
+            s.vf_sel = 0;
+        });
+        show_verify(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    ui.on_verify_select(move |i| {
+        with(|s| s.vf_sel = (i.max(0) as usize).min(s.vf_albums.len().saturating_sub(1)));
+        show_verify(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    ui.on_verify_cancel(move || {
+        if let Some(c) = with(|s| s.vf_cancel.clone()) {
+            c.store(true, Ordering::Relaxed);
+            w.unwrap().set_vf_progress_text(ss("Cancelling…"));
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_verify_save_report(move || {
+        let ui = w.unwrap();
+        let Some(a) = with(|s| s.vf_albums.get(s.vf_sel).cloned()) else { return };
+        let path = a.folder.join("Coda verification report.txt");
+        match std::fs::write(&path, verify::report(&a)) {
+            Ok(()) => toast(&ui, format!("Report saved as {}", path.display())),
+            Err(e) => toast(&ui, format!("Couldn't save the report there: {e}")),
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_verify_run(move |all| {
+        let ui = w.unwrap();
+        let todo: Vec<(usize, VAlbum)> = with(|s| {
+            if all {
+                s.vf_albums.iter().cloned().enumerate().collect()
+            } else {
+                s.vf_albums.get(s.vf_sel).cloned().map(|a| vec![(s.vf_sel, a)]).unwrap_or_default()
+            }
+        });
+        if todo.is_empty() {
+            return;
+        }
+        let opts = verify::Options { integrity: ui.get_vf_integrity(), try_offsets: ui.get_vf_offsets() };
+        let ff = with(|s| s.cfg.settings.ffmpeg.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        with(|s| s.vf_cancel = Some(cancel.clone()));
+        ui.set_vf_busy(true);
+        ui.set_vf_progress(0.0);
+        let total = todo.len();
+        let w = ui.as_weak();
+        std::thread::spawn(move || {
+            for (n, (idx, mut a)) in todo.into_iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let _ = w.upgrade_in_event_loop(move |ui| {
+                    with(|s| {
+                        if let Some(slot) = s.vf_albums.get_mut(idx) {
+                            slot.status = verify::VStatus::Checking;
+                        }
+                    });
+                    refresh_verify_list(&ui);
+                });
+                let w2 = w.clone();
+                let last = std::cell::Cell::new(std::time::Instant::now() - Duration::from_secs(1));
+                let progress = move |f: f32, msg: &str| {
+                    // throttle UI updates
+                    if last.get().elapsed() < Duration::from_millis(100) {
+                        return;
+                    }
+                    last.set(std::time::Instant::now());
+                    let overall = (n as f32 + f) / total as f32;
+                    let msg = if total > 1 { format!("Disc {} of {total}: {msg}", n + 1) } else { msg.to_string() };
+                    let _ = w2.upgrade_in_event_loop(move |ui| {
+                        ui.set_vf_progress(overall);
+                        ui.set_vf_progress_text(ss(msg));
+                    });
+                };
+                verify::verify(&mut a, &opts, &ff, &crate::accuraterip::lookup, &progress, &cancel);
+                let _ = w.upgrade_in_event_loop(move |ui| {
+                    with(|s| {
+                        if let Some(slot) = s.vf_albums.get_mut(idx) {
+                            *slot = a;
+                        }
+                    });
+                    show_verify(&ui);
+                });
+            }
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                let cancelled = with(|s| s.vf_cancel.take()).map(|c| c.load(Ordering::Relaxed)).unwrap_or(false);
+                ui.set_vf_busy(false);
+                ui.set_vf_progress(1.0);
+                let (ok, n) = with(|s| (s.vf_albums.iter().filter(|a| a.status.state() == 2).count(), s.vf_albums.len()));
+                ui.set_vf_progress_text(ss(if cancelled { "Cancelled".to_string() } else { format!("{ok} of {n} discs fully verified") }));
+                show_verify(&ui);
+            });
         });
     });
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 mod accuraterip;
 mod cdrom;
 mod config;
@@ -13,6 +16,7 @@ mod naming;
 mod net;
 mod ripper;
 mod tagger;
+mod verify;
 mod tags;
 
 use config::Config;
@@ -28,6 +32,9 @@ USAGE:
   coda                         open the app (Rip CD page)
   coda --convert PATHS...      open the app on the Convert page with files/folders queued
   coda --tag PATHS...          open the app on the Tag page with files/folders loaded
+  coda --verify PATHS...       open the app on the Verify page with files/folders loaded
+  coda verify [--no-offsets] [--save-report] PATHS...
+                               verify ripped albums without the GUI (exit code 0 = all verified)
   coda convert --preset NAME [--naming tags|mirror|beside] [--no-recursive] PATHS...
                                      convert without the GUI (used by the right-click menu)
   coda presets                 list presets
@@ -121,6 +128,42 @@ fn headless_convert(args: &[String]) -> i32 {
     if failed > 0 { 1 } else { 0 }
 }
 
+fn headless_verify(args: &[String]) -> i32 {
+    let cfg = Config::load();
+    let mut opts = verify::Options { integrity: true, try_offsets: true };
+    let mut save = false;
+    let mut paths = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "--no-offsets" => opts.try_offsets = false,
+            "--no-integrity" => opts.integrity = false,
+            "--save-report" => save = true,
+            p => paths.push(PathBuf::from(p)),
+        }
+    }
+    let albums = verify::load(&paths, true, &cfg.settings.ffmpeg);
+    if albums.is_empty() {
+        eprintln!("No audio files found.");
+        return 2;
+    }
+    let cancel = AtomicBool::new(false);
+    let mut all_ok = true;
+    for mut a in albums {
+        verify::verify(&mut a, &opts, &cfg.settings.ffmpeg, &accuraterip::lookup, &|_, _| {}, &cancel);
+        let r = verify::report(&a);
+        println!("{r}");
+        if save {
+            let p = a.folder.join("Coda verification report.txt");
+            match std::fs::write(&p, &r) {
+                Ok(()) => println!("Saved {}\n", p.display()),
+                Err(e) => eprintln!("Couldn't save {}: {e}", p.display()),
+            }
+        }
+        all_ok &= a.status.state() == 2;
+    }
+    if all_ok { 0 } else { 1 }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(|s| s.as_str()) {
@@ -163,6 +206,8 @@ fn main() {
         }
         Some("--convert") => gui::run(args[1..].iter().map(PathBuf::from).collect(), 1),
         Some("--tag") => gui::run(args[1..].iter().map(PathBuf::from).collect(), 4),
+        Some("--verify") => gui::run(args[1..].iter().map(PathBuf::from).collect(), 5),
+        Some("verify") => headless_verify(&args[1..]),
         Some(_) => {
             // paths passed directly (e.g. "Open With"): audio files go to the converter
             let paths: Vec<PathBuf> = args.iter().map(PathBuf::from).filter(|p| p.exists()).collect();

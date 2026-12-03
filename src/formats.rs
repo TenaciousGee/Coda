@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Output formats and how each one is encoded with ffmpeg.
 
 use serde::{Deserialize, Serialize};

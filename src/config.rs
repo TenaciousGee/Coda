@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Persistent settings and encoding presets, stored as TOML in
 //! `$XDG_CONFIG_HOME/coda/config.toml`.
 

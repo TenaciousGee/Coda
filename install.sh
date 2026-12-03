@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Coda installer for any Linux distribution.
 #
 # 1. Checks every build and runtime dependency and lists what is missing.

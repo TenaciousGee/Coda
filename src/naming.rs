@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Output path templates.
 //!
 //! Variables: `{artist} {albumartist} {album} {title} {track} {tracktotal}

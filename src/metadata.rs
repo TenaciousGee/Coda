@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Disc metadata (MusicBrainz, GnuDB fallback) and cover art
 //! (Cover Art Archive originals, iTunes high-resolution fallback).
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Minimal Linux optical drive access: TOC via the cdrom ioctls, audio sectors via
 //! SCSI READ CD (0xBE) passed through SG_IO, which gives us raw CD-DA, optional C2
 //! error pointers and full control over caching behaviour.

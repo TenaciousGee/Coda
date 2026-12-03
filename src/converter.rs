@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Batch conversion: expand files/folders, plan one job per (file, output), run on the pool.
 
 use crate::config::{expand_home, Preset, Settings};

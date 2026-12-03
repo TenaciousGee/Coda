@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! One encode = one ffmpeg process (single-threaded), run in parallel by `Pool`.
 
 use crate::config::ExistingFile;
@@ -70,6 +73,7 @@ pub struct SourceInfo {
     /// Integer bit depth for PCM-like sources; None for float/lossy.
     pub bits: Option<u8>,
     pub lossless: bool,
+    pub channels: u32,
 }
 
 pub fn probe(ffmpeg: &str, path: &Path) -> SourceInfo {
@@ -95,7 +99,14 @@ pub fn parse_probe(text: &str) -> SourceInfo {
     } else {
         None // float or unknown
     };
-    SourceInfo { codec, sample_rate, bits: if lossless { bits } else { None }, lossless }
+    let channels = if parts.iter().any(|p| *p == "stereo") {
+        2
+    } else if parts.iter().any(|p| *p == "mono") {
+        1
+    } else {
+        parts.iter().find_map(|p| p.strip_suffix(" channels")).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+    };
+    SourceInfo { codec, sample_rate, bits: if lossless { bits } else { None }, lossless, channels }
 }
 
 /// Fill "keep source" choices with concrete values the target can hold.

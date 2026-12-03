@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Tag / re-tag existing files.
 //!
 //! Online sources describe *albums*, so files are grouped into albums, the album is

@@ -35,5 +35,6 @@ package() {
   for size in 16 20 22 24 32 48 64 128 256 512; do
     install -Dm644 "assets/coda-$size.png" "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/coda.png"
   done
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/coda-ripper/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/coda-ripper/README.md"
 }

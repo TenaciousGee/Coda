@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Files dropped from the file manager.
 //!
 //! Slint 1.19's winit backend doesn't deliver external drops, and winit 0.30 has

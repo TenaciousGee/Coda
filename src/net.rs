@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Shared HTTP agent. Uses the system CA bundle when present (respects
 //! `SSL_CERT_FILE`), honours `HTTPS_PROXY`/`HTTP_PROXY`, and identifies itself
 //! politely as MusicBrainz requires.

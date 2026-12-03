@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! AccurateRip: track checksums (v1 + v2), database lookup, drive-offset table
 //! and key-disc offset detection using the "frame 450" offset-finding CRCs.
 
@@ -147,7 +150,12 @@ impl ArData {
 /// Fetch database entries for a disc. `Ok(None)` = disc not in the database.
 pub fn lookup(toc: &cdtoc::Toc) -> Result<Option<ArData>> {
     let id = toc.accuraterip_id();
-    match net::get_bytes(&id.checksum_url()) {
+    let mut url = id.checksum_url();
+    // test hook: point lookups at a local mock of the database
+    if let (Ok(base), Some(i)) = (std::env::var("CODA_ACCURATERIP_BASE"), url.find("/accuraterip/")) {
+        url = format!("{base}{}", &url[i..]);
+    }
+    match net::get_bytes(&url) {
         Ok(bin) => Ok(Some(ArData::parse(&bin, &id)?)),
         Err(e) if net::is_not_found(&e) => Ok(None),
         Err(e) => Err(e),

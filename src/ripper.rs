@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Disc loading and the secure rip engine.
 //!
 //! Strategy (the same idea dBpoweramp uses): read each track at full speed once

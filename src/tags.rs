@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! Track metadata model plus reading/writing tags with lofty.
 
 use crate::formats::Format;
@@ -518,4 +521,61 @@ mod update_tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(failures.is_empty(), "failed: {failures:?}");
     }
+}
+
+/// A free-form tag value (e.g. CDTOC) from the lossless containers that carry one:
+/// FLAC (Vorbis comment), WavPack/APE (APE item), ALAC/M4A (iTunes freeform atom),
+/// WAV/AIFF (ID3 TXXX).
+pub fn read_custom(path: &Path, key: &str) -> Option<String> {
+    use lofty::config::ParseOptions;
+    use lofty::file::FileType;
+    let ft = lofty::probe::Probe::open(path).ok()?.guess_file_type().ok()?.file_type()?;
+    let mut f = std::fs::File::open(path).ok()?;
+    let o = ParseOptions::new();
+    let ape_text = |t: Option<&lofty::ape::ApeTag>| {
+        t.and_then(|t| t.get(key)).and_then(|i| match i.value() {
+            lofty::tag::ItemValue::Text(s) => Some(s.clone()),
+            _ => None,
+        })
+    };
+    let v = match ft {
+        FileType::Flac => lofty::flac::FlacFile::read_from(&mut f, o).ok()?.vorbis_comments()?.get(key).map(str::to_string),
+        FileType::WavPack => ape_text(lofty::wavpack::WavPackFile::read_from(&mut f, o).ok()?.ape()),
+        FileType::Ape => ape_text(lofty::ape::ApeFile::read_from(&mut f, o).ok()?.ape()),
+        FileType::Mp4 => {
+            let file = lofty::mp4::Mp4File::read_from(&mut f, o).ok()?;
+            let ident = lofty::mp4::AtomIdent::Freeform { mean: "com.apple.iTunes".into(), name: key.into() };
+            let v = file.ilst()?.get(&ident)?.data().find_map(|d| match d {
+                lofty::mp4::AtomData::UTF8(s) => Some(s.clone()),
+                _ => None,
+            });
+            v
+        }
+        FileType::Wav => lofty::iff::wav::WavFile::read_from(&mut f, o).ok()?.id3v2()?.get_user_text(key).map(str::to_string),
+        FileType::Aiff => lofty::iff::aiff::AiffFile::read_from(&mut f, o).ok()?.id3v2()?.get_user_text(key).map(str::to_string),
+        _ => None,
+    };
+    v.filter(|s| !s.trim().is_empty())
+}
+
+/// The MD5 of the audio stored in a FLAC file's STREAMINFO (None if not FLAC or unset).
+pub fn flac_md5(path: &Path) -> Option<u128> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let file = lofty::flac::FlacFile::read_from(&mut f, lofty::config::ParseOptions::new()).ok()?;
+    Some(file.properties().signature()).filter(|s| *s != 0)
+}
+
+/// Exact sample count from a FLAC file's STREAMINFO block (used when a damaged file
+/// decodes short). STREAMINFO is always the first metadata block, right after "fLaC".
+pub fn flac_samples(path: &Path, _rate: u32) -> Option<u64> {
+    use std::io::Read;
+    let mut b = [0u8; 42];
+    std::fs::File::open(path).ok()?.read_exact(&mut b).ok()?;
+    if &b[..4] != b"fLaC" || b[4] & 0x7f != 0 {
+        return None;
+    }
+    // STREAMINFO data starts at byte 8; bytes 10..18 of it hold
+    // sample rate (20 bits), channels (3), bits per sample (5), total samples (36)
+    let packed = u64::from_be_bytes(b[18..26].try_into().ok()?);
+    Some(packed & 0xF_FFFF_FFFF).filter(|n| *n > 0)
 }

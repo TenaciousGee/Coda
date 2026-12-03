@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Coda contributors
+
 //! File manager integration (per-user, no root needed).
 //!
 //! * every desktop: "Open With → Convert with Coda" via a MIME-typed .desktop file
@@ -66,6 +69,7 @@ fn paths() -> Vec<PathBuf> {
         conf().join("caja/scripts/Coda"),
         data().join("file-manager/actions/coda-convert.desktop"),
         data().join("file-manager/actions/coda-tag.desktop"),
+        data().join("file-manager/actions/coda-verify.desktop"),
     ]
 }
 
@@ -134,9 +138,10 @@ pub fn install(cfg: &Config) -> Result<Vec<String>> {
     // --- KDE Dolphin (Plasma 5 & 6)
     let mut kde = format!(
         "[Desktop Entry]\nType=Service\nX-KDE-ServiceTypes=KonqPopupMenu/Plugin\nMimeType={MIME}\n\
-         X-KDE-Submenu=Coda\nIcon=coda\nActions=dw_open;dw_tag;{}\n\n\
+         X-KDE-Submenu=Coda\nIcon=coda\nActions=dw_open;dw_tag;dw_verify;{}\n\n\
          [Desktop Action dw_open]\nName=Convert…\nIcon=coda\nExec={q_exe} --convert %F\n\n\
-         [Desktop Action dw_tag]\nName=Tag…\nIcon=coda\nExec={q_exe} --tag %F\n",
+         [Desktop Action dw_tag]\nName=Tag…\nIcon=coda\nExec={q_exe} --tag %F\n\n\
+         [Desktop Action dw_verify]\nName=Verify…\nIcon=coda\nExec={q_exe} --verify %F\n",
         (0..presets.len()).map(|i| format!("dw_p{i};")).collect::<String>()
     );
     for (i, p) in presets.iter().enumerate() {
@@ -162,6 +167,7 @@ pub fn install(cfg: &Config) -> Result<Vec<String>> {
         };
         write_file(&dir.join("Convert…"), &script("--convert"), true)?;
         write_file(&dir.join("Tag…"), &script("--tag"), true)?;
+        write_file(&dir.join("Verify…"), &script("--verify"), true)?;
         for p in &presets {
             let name = format!("Convert to {}", p.name.replace('/', "-"));
             write_file(&dir.join(name), &script(&format!("convert --preset {}", sh_quote(&p.name))), true)?;
@@ -183,6 +189,7 @@ pub fn install(cfg: &Config) -> Result<Vec<String>> {
     };
     nemo_action("coda-ripper-convert.nemo_action", "Coda: Convert…", "--convert")?;
     nemo_action("coda-ripper-tag.nemo_action", "Coda: Tag…", "--tag")?;
+    nemo_action("coda-ripper-verify.nemo_action", "Coda: Verify…", "--verify")?;
     for (i, p) in presets.iter().enumerate() {
         nemo_action(&format!("coda-ripper-preset{i}.nemo_action"), &format!("Coda: {}", p.name), &format!("convert --preset {}", exec_quote(&p.name)))?;
     }
@@ -194,6 +201,14 @@ pub fn install(cfg: &Config) -> Result<Vec<String>> {
         &format!(
             "[Desktop Entry]\nType=Action\nName=Convert with Coda\nIcon=coda\nProfiles=main;\n\n\
              [X-Action-Profile main]\nMimeTypes={MIME}\nExec={q_exe} --convert %F\n"
+        ),
+        false,
+    )?;
+    write_file(
+        &data().join("file-manager/actions/coda-verify.desktop"),
+        &format!(
+            "[Desktop Entry]\nType=Action\nName=Verify with Coda\nIcon=coda\nProfiles=main;\n\n\
+             [X-Action-Profile main]\nMimeTypes={MIME}\nExec={q_exe} --verify %F\n"
         ),
         false,
     )?;
@@ -215,7 +230,11 @@ pub fn install(cfg: &Config) -> Result<Vec<String>> {
          <directories/><audio-files/></action>\n\
          {THUNAR_MARK}<action><icon>coda</icon><name>Tag with Coda…</name><unique-id>coda-tag</unique-id>\
          <command>{} --tag %F</command><description>Coda</description><patterns>*</patterns>\
+         <directories/><audio-files/></action>\n\
+         {THUNAR_MARK}<action><icon>coda</icon><name>Verify with Coda…</name><unique-id>coda-verify</unique-id>\
+         <command>{} --verify %F</command><description>Coda</description><patterns>*</patterns>\
          <directories/><audio-files/></action>\n",
+        xml_escape(&sh_quote(&exe)),
         xml_escape(&sh_quote(&exe)),
         xml_escape(&sh_quote(&exe))
     );
